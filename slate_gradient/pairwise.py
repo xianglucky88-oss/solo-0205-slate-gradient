@@ -1,22 +1,25 @@
-from math import fsum
+from math import fsum, isfinite
+
 from .gradient import Accumulator
 from .pair_cases import preferences
 from .pair_loss import loss_slope
 from .result import Objective
 
+
 def pairwise(rows):
     grad = Accumulator(row.item for row in rows)
-    losses, weights = [], []
+    comparisons = []
     for preferred, other in preferences(rows):
-        weight = preferred.weight * other.weight
         loss, slope = loss_slope(preferred.score, other.score)
-        if not (loss < float('inf')):
+        if not isfinite(loss):
             raise ValueError('score difference exceeds numerical range')
-        weights.append(weight)
-        losses.append((loss, weight))
-        grad.add(preferred.item, weight * slope)
-        grad.add(other.item, -weight * slope)
-    mass = fsum(weights)
-    if mass == 0.0:
-        return Objective(0.0, grad.finish(), 0.0)
-    return Objective(fsum(loss * (weight / mass) for loss, weight in losses), grad.finish(1 / mass), mass)
+        comparisons.append((preferred.item, other.item, loss, slope, preferred.weight * other.weight))
+    mass = fsum(case[4] for case in comparisons)
+    expectation = []
+    if mass:
+        for above, below, loss, slope, weight in comparisons:
+            share = weight / mass
+            expectation.append(loss * share)
+            grad.add(above, slope * share)
+            grad.add(below, -slope * share)
+    return Objective(fsum(expectation), grad.finish(), mass)
