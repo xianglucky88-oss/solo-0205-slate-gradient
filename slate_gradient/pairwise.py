@@ -1,4 +1,4 @@
-from math import fsum, isfinite
+from math import fsum
 
 from .gradient import Accumulator
 from .pair_cases import preferences
@@ -8,18 +8,39 @@ from .result import Objective
 
 def pairwise(rows):
     grad = Accumulator(row.item for row in rows)
-    comparisons = []
-    for preferred, other in preferences(rows):
-        loss, slope = loss_slope(preferred.score, other.score)
-        if not isfinite(loss):
-            raise ValueError('score difference exceeds numerical range')
-        comparisons.append((preferred.item, other.item, loss, slope, preferred.weight * other.weight))
-    mass = fsum(case[4] for case in comparisons)
+    comparisons = [
+        (preferred, other, preferred.weight * other.weight)
+        for preferred, other in preferences(rows)
+    ]
+    mass = fsum(weight for _, _, weight in comparisons)
     expectation = []
     if mass:
-        for above, below, loss, slope, weight in comparisons:
+        for preferred, other, weight in comparisons:
             share = weight / mass
-            expectation.append(loss * share)
-            grad.add(above, slope * share)
-            grad.add(below, -slope * share)
-    return Objective(fsum(expectation), grad.finish(), mass)
+            loss, slope = loss_slope(preferred.score, other.score, share)
+            expectation.append(loss)
+            grad.add(preferred.item, slope * share)
+            grad.add(other.item, -slope * share)
+    try:
+        loss = fsum(expectation)
+    except OverflowError:
+        loss = float('inf')
+    return Objective(loss, grad.finish(), mass)
+
+
+def scaled_loss(rows, scale):
+    """Pairwise query loss multiplied by ``scale``, without intermediate overflow."""
+    comparisons = [
+        (preferred, other, preferred.weight * other.weight)
+        for preferred, other in preferences(rows)
+    ]
+    mass = fsum(weight for _, _, weight in comparisons)
+    if not mass:
+        return 0.0
+    try:
+        return fsum(
+            loss_slope(preferred.score, other.score, weight / mass * scale)[0]
+            for preferred, other, weight in comparisons
+        )
+    except OverflowError:
+        return float('inf')

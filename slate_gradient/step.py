@@ -26,7 +26,12 @@ def train_step(shards, parameters, rate, objective='pairwise'):
             rows.append(Row(entry.query, entry.item, score(feature, parameters), entry.relevance, entry.weight))
         ranked.append(Shard(worker, tuple(rows)))
     result = evaluate(ranked, objective)
-    grad = parameter_gradient(features, result.gradients, len(parameters))
+    if not isfinite(result.loss):
+        raise ValueError('loss overflow')
+    try:
+        grad = parameter_gradient(features, result.gradients, len(parameters))
+    except OverflowError:
+        raise ValueError('step overflow')
     updated = tuple(p - rate * g for p, g in zip(parameters, grad))
     if not all(isfinite(p) for p in updated):
         raise ValueError('step overflow')
